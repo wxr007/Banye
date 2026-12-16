@@ -59,15 +59,15 @@ class ApiEndpoints {
       'https://raw.githubusercontent.com/AzlmZ-del/Kazumi-Plus-Rules/main/';
 
   /// Repo hosting this build's releases.
-  static const String releasesRepo = 'https://github.com/AzlmZ-del/Kazumi-Plus';
+  static const String releasesRepo = 'https://github.com/wxr007/Banye';
 
   /// In-app update: read the latest release of this repo.
   static const String latestApp =
-      'https://api.github.com/repos/AzlmZ-del/Kazumi-Plus/releases/latest';
+      'https://api.github.com/repos/wxr007/Banye/releases/latest';
 
   /// In-app update mirror: gh-proxy forwarding of api.github.com, reachable directly in CN.
   static const String latestAppMirror =
-      'https://cdn.gh-proxy.org/https://api.github.com/repos/AzlmZ-del/Kazumi-Plus/releases/latest';
+      'https://cdn.gh-proxy.org/https://api.github.com/repos/wxr007/Banye/releases/latest';
 
   /// Release asset download acceleration prefix (prepend to the full URL).
   static const String releaseDownloadProxy = 'https://cdn.gh-proxy.org/';

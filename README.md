@@ -84,7 +84,7 @@ GitCode 只镜像官方仓库，个人仓库在该选项下回退到 gh-proxy。
 
 ## 安装
 
-从本仓库的 [Releases](https://github.com/AzlmZ-del/Kazumi-Plus/releases) 下载，按设备选择：
+从本仓库的 [Releases](https://github.com/wxr007/Banye/releases) 下载，按设备选择：
 
 | 平台 | 安装包 | 使用方式 |
 |---|---|---|
