@@ -44,8 +44,8 @@ dependencies:
       ref: 5c8de436994fab2ab4326bc2bbefca7c660b95aa
   audio_service_win:
     git:
-      url: https://github.com/Predidit/audio-service_win.git
-      ref: 8ad650c6eb487208b9861e44755c8e58db061c88
+      url: https://github.com/Predidit/audio_service_win.git
+      ref: 8ad650c6eb487208b9861d44755c8e58db061c88
   audio_session: ^0.2.2
   dynamic_color: ^1.9.0
   flutter_displaymode: ^0.7.0
