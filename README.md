@@ -88,7 +88,7 @@ GitCode 只镜像官方仓库，个人仓库在该选项下回退到 gh-proxy。
 
 | 平台 | 安装包 | 使用方式 |
 |---|---|---|
-| Android | **arm64-v8a APK** | 下载后安装；不提供其他 Android 架构的发布包 |
+| Android | **arm64-v8a / armeabi-v7a APK** | 下载后安装；arm64 适合现代设备，armeabi-v7a 适合 32 位老设备；不提供其他 Android 架构的发布包 |
 | Windows x64 | **MSIX / ZIP** | MSIX 安装使用；ZIP 需完整解压后运行 `Banye.exe`，保留同目录的依赖与资源 |
 
 **设置 → 关于 → 检查更新** 读取本仓库的最新 Release，可下载安装包。

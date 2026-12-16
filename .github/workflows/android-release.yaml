@@ -10,7 +10,7 @@
     # SIGNPATH_API_TOKEN，不要在这里引入需要签名令牌的步骤。
     #
     # 速度优化（相比最初的 8 分半）：
-    #   1. 只出 arm64 —— 三个 ABI 各编一遍 C++ bridge 和 AOT，单架构省掉 2/3
+    #   1. Android 同时出 arm64-v8a 与 armeabi-v7a（老设备）两个 APK
     #   2. 缓存 Gradle 发行包 + 依赖 —— 冷启动那 119 秒的空档全在这里
     #   3. 缓存 PUB_CACHE —— build 步骤内隐式 pub get 不再重新下载
     #   4. 缓存 Flutter SDK
@@ -149,15 +149,14 @@
             run: flutter pub get
             shell: bash
 
-          # 只出 arm64：--split-per-abi 让 Gradle 只产出 arm64-v8a 那个 APK，
-          # 产物名变成 app-arm64-v8a-release.apk。
-          # 这个标志不能省 —— 没有它 flutter 工具链还是去找 app-release.apk，
-          # 找不到就报 "Gradle build failed to produce an .apk file"。
+          # 同时构建 arm64-v8a 与 armeabi-v7a：
+          # --split-per-abi 让 Gradle 分别产出 app-arm64-v8a-release.apk
+          # 和 app-armeabi-v7a-release.apk（32 位老设备）。
           - name: Build APK
             run: >-
               flutter build apk --release
               --split-per-abi
-              --target-platform android-arm64
+              --target-platform android-arm,android-arm64
               --dart-define=DANDANAPI_APPID=$DANDANAPI_APPID
               --dart-define=DANDANAPI_KEY=$DANDANAPI_KEY
               --dart-define=BANYE_APPID=$KAZUMI_APPID
@@ -165,13 +164,14 @@
             shell: bash
 
           # getUpdateFilePatterns(androidApk) == ['android', '.apk']：资产名必须
-          # 同时含 "android" 与 ".apk"，否则 App 内更新找不到资产。
-          # 只上传这一个附件 —— App 内更新校验用的是 GitHub 自动生成的
-          # asset.digest，不需要额外的 .sha256 文件。
+          # 同时含 "android" 与 ".apk"，App 内更新会按当前进程 ABI 选择对应 APK。
+          # App 内更新校验用的是 GitHub 自动生成的 asset.digest，不需要额外的 .sha256。
           - name: Package APK
             run: |
               cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
                 "Banye-${{ steps.tag.outputs.tag }}-android-arm64-v8a.apk"
+              cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
+                "Banye-${{ steps.tag.outputs.tag }}-android-armeabi-v7a.apk"
             shell: bash
 
           - name: Remove signing material
@@ -182,8 +182,10 @@
           - name: Upload APK
             uses: actions/upload-artifact@v4
             with:
-              name: Banye-${{ steps.tag.outputs.tag }}-android-arm64-v8a
-              path: Banye-${{ steps.tag.outputs.tag }}-android-arm64-v8a.apk
+              name: Banye-${{ steps.tag.outputs.tag }}-android
+              path: |
+                Banye-${{ steps.tag.outputs.tag }}-android-arm64-v8a.apk
+                Banye-${{ steps.tag.outputs.tag }}-android-armeabi-v7a.apk
               if-no-files-found: error
 
       build-windows:
@@ -349,13 +351,13 @@
               path: release-assets
               merge-multiple: true
 
-          # 三包缺一就不发版：宁可这次没有 Release，也不要重现
+          # 四个包缺一就不发版：宁可这次没有 Release，也不要重现
           # 「APK 先上、Windows 隔几天才补」的半个版本。
-          - name: Verify all three packages present
+          - name: Verify all packages present
             env:
               RELEASE_TAG: ${{ steps.tag.outputs.tag }}
             run: |
-              for suffix in android-arm64-v8a.apk windows.zip windows.msix; do
+              for suffix in android-arm64-v8a.apk android-armeabi-v7a.apk windows.zip windows.msix; do
                 file="release-assets/Banye-$RELEASE_TAG-$suffix"
                 if [ ! -f "$file" ]; then
                   echo "::error::Missing asset $(basename "$file")"
@@ -376,7 +378,7 @@
                 git tag -l --format='%(contents)' "$tag" > release-notes.md
               fi
               if [ ! -s release-notes.md ]; then
-                printf '个人自用，非官方。安装包：Android `arm64-v8a` APK、Windows 便携 ZIP、Windows 未签名 MSIX。\n' > release-notes.md
+                printf '个人自用，非官方。安装包：Android `arm64-v8a` / `armeabi-v7a` APK、Windows 便携 ZIP、Windows 未签名 MSIX。\n' > release-notes.md
               fi
               cat release-notes.md
             shell: bash

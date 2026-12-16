@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -70,19 +71,38 @@ class UpdateInfo {
   }
 }
 
-Map<String, dynamic>? getUpdateAssetForType(
-    List<dynamic> assets, InstallationType type) {
-  final patterns = getUpdateFilePatterns(type).map((p) => p.toLowerCase());
-
+String? getCurrentAndroidAbi() {
+  if (!Platform.isAndroid) return null;
   try {
-    final asset = assets.cast<Map<String, dynamic>>().firstWhere((asset) {
-      final name = (asset['name'] as String?)?.toLowerCase() ?? '';
-      return patterns.every((pattern) => name.contains(pattern));
-    });
-    return asset;
+    return switch (ffi.Abi.current()) {
+      ffi.Abi.androidArm64 => 'arm64-v8a',
+      ffi.Abi.androidArm => 'armeabi-v7a',
+      ffi.Abi.androidX64 => 'x86_64',
+      ffi.Abi.androidIA32 => 'x86',
+      _ => null,
+    };
   } catch (_) {
     return null;
   }
+}
+
+Map<String, dynamic>? getUpdateAssetForType(
+    List<dynamic> assets, InstallationType type,
+    {String? androidAbi}) {
+  final patterns = getUpdateFilePatterns(type).map((p) => p.toLowerCase());
+  final candidates = assets.cast<Map<String, dynamic>>().where((asset) {
+    final name = (asset['name'] as String?)?.toLowerCase() ?? '';
+    return patterns.every((pattern) => name.contains(pattern));
+  }).toList();
+  if (candidates.isEmpty) return null;
+  if (type == InstallationType.androidApk && androidAbi != null) {
+    final abi = androidAbi.toLowerCase();
+    for (final asset in candidates) {
+      final name = (asset['name'] as String?)?.toLowerCase() ?? '';
+      if (name.contains(abi)) return asset;
+    }
+  }
+  return candidates.first;
 }
 
 String getUpdateFileHashFromAsset(Map<String, dynamic> asset) {
@@ -237,9 +257,8 @@ class AutoUpdater {
     }
   }
 
-  Future<void> _downloadUpdateWithType(
-      UpdateInfo updateInfo, InstallationType selectedType,
-      UpdateDownloadSource source) async {
+  Future<void> _downloadUpdateWithType(UpdateInfo updateInfo,
+      InstallationType selectedType, UpdateDownloadSource source) async {
     try {
       if (!selectedType.downloadsInApp) {
         String releaseUrl = updateInfo.releaseNotes;
@@ -250,7 +269,10 @@ class AutoUpdater {
         return;
       }
 
-      final asset = getUpdateAssetForType(updateInfo.assets, selectedType);
+      final asset = getUpdateAssetForType(updateInfo.assets, selectedType,
+          androidAbi: selectedType == InstallationType.androidApk
+              ? getCurrentAndroidAbi()
+              : null);
       final downloadUrl = getUpdateDownloadUrlFromAsset(asset, source);
       if (asset == null || downloadUrl.isEmpty) {
         KazumiDialog.showToast(message: '没有找到 ${selectedType.label} 的下载链接');
