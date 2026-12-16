@@ -1,0 +1,88 @@
+import 'package:banye/modules/danmaku/danmaku_ch_convert.dart';
+import 'package:banye/modules/danmaku/danmaku_episode_response.dart';
+import 'package:banye/modules/danmaku/danmaku_module.dart';
+import 'package:banye/modules/danmaku/danmaku_search_response.dart';
+import 'package:banye/request/clients/danmaku_client.dart';
+import 'package:banye/request/config/api_endpoints.dart';
+import 'package:banye/services/logging/logger.dart';
+import 'package:banye/services/storage/storage.dart';
+
+class DanmakuApi {
+  static final DanmakuClient _client = DanmakuClient.instance;
+
+  static Future<int> getDanDanBangumiIDByBgmBangumiID(int bgmBangumiID) async {
+    final path = ApiEndpoints.formatUrl(
+      ApiEndpoints.dandanAPIInfoByBgmBangumiId,
+      [bgmBangumiID],
+    );
+    final endPoint = ApiEndpoints.dandanAPIDomain + path;
+    final jsonData = await _client.get(endPoint);
+    return DanmakuEpisodeResponse.fromJson(jsonData).bangumiId;
+  }
+
+  static Future<DanmakuEpisodeResponse> getDanDanEpisodesByDanDanBangumiID(
+    int bangumiID,
+  ) async {
+    final path = ApiEndpoints.dandanAPIInfo + bangumiID.toString();
+    final endPoint = ApiEndpoints.dandanAPIDomain + path;
+    final jsonData = await _client.get(endPoint);
+    return DanmakuEpisodeResponse.fromJson(jsonData);
+  }
+
+  // v2 的剧集搜索可以绕开动画搜索那个 25 条上限。
+  // 完整剧集列表要另外拉；搜索结果可能会被截断。
+  static Future<DanmakuSearchResponse> searchAnimes(String title) async {
+    final endPoint =
+        ApiEndpoints.dandanAPIDomain + ApiEndpoints.dandanAPISearchEpisodes;
+    final jsonData = await _client.get(
+      endPoint,
+      queryParameters: {'anime': title, 'v2': 'true'},
+    );
+    return DanmakuSearchResponse.fromJson(jsonData);
+  }
+
+  /// 弹弹play 的集号拼法：bangumiId 后接集号补足 4 位（未公开约定）。
+  static String episodeIdOf(int bangumiID, int episode) =>
+      '$bangumiID${episode.toString().padLeft(4, '0')}';
+
+  /// 弹幕评论接口的完整地址，供播放信息页展示，与实际请求保持一致。
+  static String commentUrl(String episodeID) {
+    final conversion = DanmakuChConvert.fromValue(
+      GStorage.getSetting(SettingsKeys.danmakuChConvert),
+    );
+    return '${ApiEndpoints.dandanAPIDomain}${ApiEndpoints.dandanAPIComment}'
+        '$episodeID?withRelated=true&chConvert=${conversion.value}';
+  }
+
+  static Future<List<DanmakuEntry>> getDanDanmaku(
+    int bangumiID,
+    int episode,
+  ) async {
+    if (bangumiID == 0) {
+      return [];
+    }
+    // 自动匹配依赖一套没有文档记录的剧集 ID 约定。
+    return _getComments(episodeIdOf(bangumiID, episode));
+  }
+
+  static Future<List<DanmakuEntry>> getDanDanmakuByEpisodeID(int episodeID) =>
+      _getComments(episodeID.toString());
+
+  static Future<List<DanmakuEntry>> _getComments(String episodeID) async {
+    final endPoint =
+        '${ApiEndpoints.dandanAPIDomain}${ApiEndpoints.dandanAPIComment}$episodeID';
+    final conversion = DanmakuChConvert.fromValue(
+      GStorage.getSetting(SettingsKeys.danmakuChConvert),
+    );
+    KazumiLogger().i('Danmaku: final request URL $endPoint');
+    final jsonData = await _client.get(
+      endPoint,
+      queryParameters: {
+        'withRelated': 'true',
+        'chConvert': conversion.value.toString(),
+      },
+    );
+    final List<dynamic> comments = jsonData['comments'];
+    return [for (final comment in comments) DanmakuEntry.fromJson(comment)];
+  }
+}

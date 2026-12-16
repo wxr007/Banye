@@ -1,0 +1,229 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:logger/logger.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:synchronized/synchronized.dart';
+
+const Symbol _forceLogKey = #_forceLog;
+
+String _singleLineLogText(Object? value) {
+  return value.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
+class KazumiLogFilter extends LogFilter {
+  @override
+  bool shouldLog(LogEvent event) {
+    final forceLog = Zone.current[_forceLogKey] as bool? ?? false;
+    if (forceLog) {
+      return true;
+    }
+    return event.level.index >= Logger.level.index;
+  }
+}
+
+class KazumiLogPrinter extends LogPrinter {
+  static const int _fatalStackFrameLimit = 8;
+
+  @override
+  List<String> log(LogEvent event) {
+    final time = _formatTime(event.time);
+    final level = _colorizeLevel(event.level);
+    final message = _singleLineLogText(_stringifyMessage(event.message));
+    final error =
+        event.error == null ? '' : ' | ${_singleLineLogText(event.error)}';
+    final lines = <String>['$time $level $message$error'];
+
+    if (event.level == Level.fatal) {
+      lines.addAll(_formatStackTrace(event.stackTrace ?? StackTrace.current));
+    }
+
+    return lines;
+  }
+
+  String _colorizeLevel(Level level) {
+    const reset = '\x1B[0m';
+    final color = switch (level) {
+      Level.trace => '\x1B[90m',
+      Level.debug => '\x1B[36m',
+      Level.info => '\x1B[32m',
+      Level.warning => '\x1B[33m',
+      Level.error => '\x1B[31m',
+      Level.fatal => '\x1B[35m',
+      _ => '',
+    };
+    final name = level.name.toUpperCase().padRight(7);
+    return '$color$name$reset';
+  }
+
+  String _formatTime(DateTime time) {
+    String twoDigits(int value) => value.toString().padLeft(2, '0');
+    final milliseconds = time.millisecond.toString().padLeft(3, '0');
+    return '${twoDigits(time.hour)}:${twoDigits(time.minute)}:'
+        '${twoDigits(time.second)}.$milliseconds';
+  }
+
+  String _stringifyMessage(dynamic message) {
+    final value = message is Function ? message() : message;
+    if (value is Map || value is Iterable) {
+      try {
+        return jsonEncode(
+          value,
+          toEncodable: (object) => object.toString(),
+        );
+      } catch (_) {
+        return value.toString();
+      }
+    }
+    return value.toString();
+  }
+
+  Iterable<String> _formatStackTrace(StackTrace stackTrace) {
+    return stackTrace
+        .toString()
+        .split('\n')
+        .where((line) =>
+            line.trim().isNotEmpty &&
+            !line.contains('package:logger/') &&
+            !line.contains('package:banye/services/logging/logger.dart'))
+        .take(_fatalStackFrameLimit)
+        .map((line) => '  ${line.trim()}');
+  }
+}
+
+class KazumiLogOutput extends LogOutput {
+  static final Lock _logLock = Lock();
+  static String? _logFilePath;
+
+  static Future<String> _getLogFilePath() async {
+    if (_logFilePath != null) return _logFilePath!;
+
+    final dir = (await getApplicationSupportDirectory()).path;
+    final logDir = p.join(dir, "logs");
+    final directory = Directory(logDir);
+    if (!await directory.exists()) {
+      await directory.create(recursive: true);
+    }
+    _logFilePath = p.join(logDir, "kazumi_logs.log");
+    return _logFilePath!;
+  }
+
+  @override
+  void output(OutputEvent event) {
+    for (var line in event.lines) {
+      // ignore: avoid_print
+      print(line);
+    }
+
+    // 满足以下任一条件才写盘：警告/错误/致命级别，或开启了 forceLog，或
+    // Player decision lines (直连/代理决策链需要永久可查，且它们多在
+    // forceLog Zone 之外产生，靠 Zone 标记圈不到).
+    final forceLog = Zone.current[_forceLogKey] as bool? ?? false;
+    final isPlayerDecision = event.lines.any((line) =>
+        line.contains('Player:') && !line.contains('MPV: PlayerLog'));
+    if (event.level.index >= Level.warning.index ||
+        forceLog ||
+        isPlayerDecision) {
+      _writeToFile(event);
+    }
+  }
+
+  void _writeToFile(OutputEvent event) {
+    _logLock.synchronized(() async {
+      try {
+        final filePath = await _getLogFilePath();
+        final file = File(filePath);
+
+        final buffer = StringBuffer();
+        for (var line in event.lines) {
+          final cleanLine = _removeAnsiCodes(line);
+          buffer.writeln(cleanLine);
+        }
+
+        await file.writeAsString(
+          buffer.toString(),
+          mode: FileMode.writeOnlyAppend,
+        );
+      } catch (e) {
+        // ignore: avoid_print
+        print('Failed to write log to file: ${_singleLineLogText(e)}');
+      }
+    });
+  }
+
+  /// 去掉字符串里的 ANSI 转义码，保证日志文件干净。
+  String _removeAnsiCodes(String text) {
+    return text.replaceAll(RegExp(r'\x1B\[[0-9;]*m'), '');
+  }
+}
+
+class KazumiLogger {
+  KazumiLogger._internal() {
+    _logger = Logger(
+      filter: KazumiLogFilter(),
+      printer: KazumiLogPrinter(),
+      output: KazumiLogOutput(),
+    );
+  }
+
+  static final KazumiLogger _instance = KazumiLogger._internal();
+  factory KazumiLogger() {
+    return _instance;
+  }
+
+  late final Logger _logger;
+  void _log(void Function() logFn, bool forceLog) {
+    if (forceLog) {
+      runZoned(logFn, zoneValues: {_forceLogKey: true});
+    } else {
+      logFn();
+    }
+  }
+
+  /// Trace 级 —— 最低级别，极其详细的信息。
+  void t(dynamic message,
+      {Object? error, StackTrace? stackTrace, bool forceLog = false}) {
+    _log(() => _logger.t(message, error: error), forceLog);
+  }
+
+  /// Debug 级 —— 用于调试的详细信息。
+  void d(dynamic message,
+      {Object? error, StackTrace? stackTrace, bool forceLog = false}) {
+    _log(() => _logger.d(message, error: error), forceLog);
+  }
+
+  /// Info 级 —— 一般性提示消息。
+  void i(dynamic message,
+      {Object? error, StackTrace? stackTrace, bool forceLog = false}) {
+    _log(() => _logger.i(message, error: error), forceLog);
+  }
+
+  /// Warning 级 —— 可能有害的情形。
+  void w(dynamic message,
+      {Object? error, StackTrace? stackTrace, bool forceLog = false}) {
+    _log(() => _logger.w(message, error: error), forceLog);
+  }
+
+  /// Error 级 —— 出错但仍可能继续运行。
+  void e(dynamic message,
+      {Object? error, StackTrace? stackTrace, bool forceLog = false}) {
+    _log(() => _logger.e(message, error: error), forceLog);
+  }
+
+  /// Fatal 级 —— 可能导致应用中止的严重错误。
+  void f(dynamic message,
+      {Object? error, StackTrace? stackTrace, bool forceLog = false}) {
+    _log(
+      () => _logger.f(
+        message,
+        error: error,
+        stackTrace: stackTrace ?? StackTrace.current,
+      ),
+      forceLog,
+    );
+  }
+}
+
+

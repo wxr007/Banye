@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+ln -sf /opt/Banye/banye /usr/bin/banye
+chmod +x /usr/bin/banye
+update-mime-database /usr/share/mime || true
+update-desktop-database /usr/share/applications || true
+exit 0

@@ -1,0 +1,391 @@
+---
+    name: "release (apk + windows zip + msix)"
+
+    # 推 tag 自动发版：推一个裸版本号 tag（如 2.6.7）即触发，三包齐了自动挂到
+    # 该 tag 的 Release 上。也保留手动触发，用于补发或重跑同一版本。
+    # App 内的「检查更新」读 /releases/latest，所以 tag 必须是裸版本号
+    # （2.4.0 这种），不能带 v 前缀 —— needUpdate() 按 '.' 分段 int.parse。
+    #
+    # Windows 沿用未签名 MSIX（与 2.6.5 及更早版本一致）：本 fork 没有
+    # SIGNPATH_API_TOKEN，不要在这里引入需要签名令牌的步骤。
+    #
+    # 速度优化（相比最初的 8 分半）：
+    #   1. 只出 arm64 —— 三个 ABI 各编一遍 C++ bridge 和 AOT，单架构省掉 2/3
+    #   2. 缓存 Gradle 发行包 + 依赖 —— 冷启动那 119 秒的空档全在这里
+    #   3. 缓存 PUB_CACHE —— build 步骤内隐式 pub get 不再重新下载
+    #   4. 缓存 Flutter SDK
+    #   5. concurrency 会取消同一 tag 的重复触发
+    #   6. Android 与 Windows 并行，总耗时取两者的较大值
+    on:
+      push:
+        tags:
+          - "[0-9]*"
+      workflow_dispatch:
+        inputs:
+          tag:
+            description: '要发布的版本号，必须与 pubspec.yaml 的 version 一致，且已存在同名 tag，如 2.4.0'
+            required: true
+
+    # 同一个 tag 重复触发时，取消旧的那次，避免排队
+    concurrency:
+      group: release-${{ github.event.inputs.tag || github.ref_name }}
+      cancel-in-progress: true
+
+    env:
+      DANDANAPI_APPID: ${{ secrets.DANDANAPI_APPID }}
+      DANDANAPI_KEY: ${{ secrets.DANDANAPI_KEY }}
+      KAZUMI_APPID: ${{ secrets.KAZUMI_APPID }}
+      KAZUMI_KEY: ${{ secrets.KAZUMI_KEY }}
+      # 关掉 daemon：一次性构建用不着，能省几百 MB 内存
+      GRADLE_OPTS: >-
+        -Dorg.gradle.daemon=false
+        -Dorg.gradle.parallel=true
+        -Dorg.gradle.caching=true
+
+    jobs:
+      build-android:
+        name: "build apk"
+        runs-on: "ubuntu-latest"
+        timeout-minutes: 25
+        permissions:
+          contents: read
+        steps:
+          - name: Resolve tag
+            id: tag
+            env:
+              INPUT_TAG: ${{ inputs.tag }}
+            run: |
+              if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+                tag="$INPUT_TAG"
+              else
+                tag="${GITHUB_REF#refs/tags/}"
+              fi
+              if [[ ! "$tag" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.[0-9]$ ]]; then
+                echo "::error::Invalid release tag"
+                exit 1
+              fi
+              printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+            shell: bash
+
+          - name: Clone repository
+            uses: actions/checkout@v4
+            with:
+              ref: refs/tags/${{ steps.tag.outputs.tag }}
+
+          - name: Verify tag matches pubspec version
+            env:
+              RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+            run: |
+              pub_version=$(grep -E '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*//' | cut -d+ -f1)
+              if [ "$pub_version" != "$RELEASE_TAG" ]; then
+                echo "::error::Tag and pubspec version differ"
+                exit 1
+              fi
+            shell: bash
+
+          - name: Set up JDK 21
+            uses: actions/setup-java@v4
+            with:
+              java-version: '21'
+              distribution: 'temurin'
+
+          - name: Set up Flutter
+            uses: subosito/flutter-action@v2.16.0
+            with:
+              channel: stable
+              cache: true
+
+          # Gradle 发行包 + 依赖缓存。首次仍然要下，之后命中就跳过那 119 秒空档。
+          # key 里带上 wrapper 与 gradle 文件的 hash，改了依赖会自动换一套。
+          #
+          # 曾经换成 gradle/actions/setup-gradle@v6，实测是负收益，已回退：
+          #   缓存步骤确实省了约 30 秒（51+13 -> 32+0），
+          #   但 Build APK 从 167 秒稳定涨到 206~207 秒（两次独立复现），
+          #   净账反而慢 10~28 秒。
+          # 原因：它的 Gradle 构建缓存按固定 key 存，而 GitHub 缓存条目不可覆盖
+          # （cache-overwrite-existing 默认 false），写进去一次就永远是旧产物，
+          # 新源码全部未命中，却仍要付算缓存键、查缓存、回写几百 MB 的开销。
+          - name: Cache Gradle
+            uses: actions/cache@v4
+            with:
+              path: |
+                ~/.gradle/caches
+                ~/.gradle/wrapper
+              key: gradle-${{ runner.os }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/**/*.gradle', 'android/gradle.properties', 'pubspec.lock') }}
+              restore-keys: |
+                gradle-${{ runner.os }}-
+
+          # 注意：这里不要再单独缓存 ~/.pub-cache。
+          # 上面 subosito/flutter-action 的 cache: true 已经缓存了同一份
+          # （缓存列表里那条 flutter-pub-linux-* 就是它），再存一遍纯属浪费
+          # 249 MB 存储 + 13 秒恢复时间。
+
+          # NDK 28.2 不在 runner 预装列表里（预装 27.3 / 29.0 / 30.0），
+          # 每次都要现下 20 多秒。单独缓存这个目录就能跳过。
+          - name: Cache NDK 28.2
+            id: ndk-cache
+            uses: actions/cache@v4
+            with:
+              path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+              key: ndk-28.2.13676358-${{ runner.os }}
+
+          - name: Restore release keystore
+            env:
+              KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+              KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+              KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+              KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+            run: |
+              if [ -z "$KEYSTORE_BASE64" ]; then
+                echo "缺少 KEYSTORE_BASE64，无法出可覆盖安装的 Release"
+                exit 1
+              fi
+              echo "$KEYSTORE_BASE64" | base64 -d > android/banye-release.jks
+              printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=banye-release.jks\n' \
+                "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
+            shell: bash
+
+          - name: Get Flutter dependencies
+            run: flutter pub get
+            shell: bash
+
+          # 只出 arm64：--split-per-abi 让 Gradle 只产出 arm64-v8a 那个 APK，
+          # 产物名变成 app-arm64-v8a-release.apk。
+          # 这个标志不能省 —— 没有它 flutter 工具链还是去找 app-release.apk，
+          # 找不到就报 "Gradle build failed to produce an .apk file"。
+          - name: Build APK
+            run: >-
+              flutter build apk --release
+              --split-per-abi
+              --target-platform android-arm64
+              --dart-define=DANDANAPI_APPID=$DANDANAPI_APPID
+              --dart-define=DANDANAPI_KEY=$DANDANAPI_KEY
+              --dart-define=BANYE_APPID=$KAZUMI_APPID
+              --dart-define=BANYE_KEY=$KAZUMI_KEY
+            shell: bash
+
+          # getUpdateFilePatterns(androidApk) == ['android', '.apk']：资产名必须
+          # 同时含 "android" 与 ".apk"，否则 App 内更新找不到资产。
+          # 只上传这一个附件 —— App 内更新校验用的是 GitHub 自动生成的
+          # asset.digest，不需要额外的 .sha256 文件。
+          - name: Package APK
+            run: |
+              cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+                "Banye-${{ steps.tag.outputs.tag }}-android-arm64-v8a.apk"
+            shell: bash
+
+          - name: Remove signing material
+            if: always()
+            run: rm -f android/banye-release.jks android/key.properties
+            shell: bash
+
+          - name: Upload APK
+            uses: actions/upload-artifact@v4
+            with:
+              name: Banye-${{ steps.tag.outputs.tag }}-android-arm64-v8a
+              path: Banye-${{ steps.tag.outputs.tag }}-android-arm64-v8a.apk
+              if-no-files-found: error
+
+      build-windows:
+        name: "build windows zip + msix"
+        runs-on: "windows-latest"
+        timeout-minutes: 45
+        permissions:
+          contents: read
+        steps:
+          - name: Resolve tag
+            id: tag
+            env:
+              INPUT_TAG: ${{ inputs.tag }}
+            shell: pwsh
+            run: |
+              $tag = if ("$env:GITHUB_EVENT_NAME" -eq 'workflow_dispatch') { "$env:INPUT_TAG" } else { "${{ github.ref_name }}" }
+              if ($tag -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.[0-9]$') { throw 'Invalid release tag' }
+              "tag=$tag" >> $env:GITHUB_OUTPUT
+
+          - name: Clone repository
+            uses: actions/checkout@v4
+            with:
+              ref: refs/tags/${{ steps.tag.outputs.tag }}
+
+          - name: Verify tag matches pubspec version
+            env:
+              RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+            shell: pwsh
+            run: |
+              $pubVersion = (Select-String -Path pubspec.yaml -Pattern '^version:' |
+                ForEach-Object { $_.Line -replace '^version:\s*', '' -replace '\+.*$', '' })
+              if ($pubVersion -ne $env:RELEASE_TAG) { throw 'Tag and pubspec version differ' }
+
+          - name: Enable Git longpaths
+            shell: pwsh
+            run: git config --system core.longpaths true
+
+          - name: Ensure unzip is available for flutter-action
+            shell: pwsh
+            run: |
+              if (-not (Get-Command unzip.exe -ErrorAction SilentlyContinue)) {
+                choco install unzip --yes --no-progress
+              }
+              Get-Command unzip.exe -ErrorAction Stop
+
+          - name: Set up Flutter
+            uses: subosito/flutter-action@v2.16.0
+            with:
+              channel: stable
+
+          - name: Set up Java
+            uses: actions/setup-java@v4
+            with:
+              distribution: 'temurin'
+              java-version: '18'
+
+          - name: Get Flutter dependencies
+            run: flutter pub get
+
+          - name: Build Windows
+            shell: pwsh
+            run: >-
+              flutter build windows --release
+              --dart-define=DANDANAPI_APPID=$env:DANDANAPI_APPID
+              --dart-define=DANDANAPI_KEY=$env:DANDANAPI_KEY
+              --dart-define=BANYE_APPID=$env:KAZUMI_APPID
+              --dart-define=BANYE_KEY=$env:KAZUMI_KEY
+
+          # getUpdateFilePatterns(windowsPortable) == ['windows', '.zip']，
+          # 便携版用户的资产名必须含 "windows" 与 ".zip"。
+          - name: Package ZIP
+            shell: pwsh
+            env:
+              RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+            run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "Banye-$env:RELEASE_TAG-windows.zip"
+
+          # msix:create 要在工程目录里跑（读 pubspec 的 msix_config），
+          # 但不允许它再编一次 Flutter，所以把已有产物和依赖解析结果拷进暂存目录，
+          # 用 --build-windows false 只做打包。
+          - name: Stage MSIX project input
+            shell: pwsh
+            run: |
+              $stage = Join-Path $env:RUNNER_TEMP 'msix-project'
+              New-Item -ItemType Directory -Path (Join-Path $stage 'build/windows/x64/runner') -Force | Out-Null
+              Copy-Item pubspec.yaml, pubspec.lock -Destination $stage
+              Copy-Item .dart_tool -Destination $stage -Recurse
+              Copy-Item assets -Destination $stage -Recurse
+              Copy-Item build/windows/x64/runner/Release -Destination (Join-Path $stage 'build/windows/x64/runner') -Recurse
+
+          # getUpdateFilePatterns(windowsMsix) == ['windows', '.msix']。
+          # 与既有 Release 一致，出未签名 MSIX。
+          - name: Package unsigned MSIX
+            shell: pwsh
+            working-directory: ${{ runner.temp }}/msix-project
+            env:
+              RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+            run: >-
+              dart run msix:create
+              --build-windows false
+              --install-certificate false
+              --sign-msix false
+              --version "$env:RELEASE_TAG.0"
+              --architecture x64
+              --output-path artifacts
+              --output-name "Banye-$env:RELEASE_TAG-windows"
+
+          # 把 MSIX 挪回工作区根目录，两个资产的 artifact 内部路径才是平的，
+          # publish 侧下载后可直接用 release-assets/* 通配。
+          - name: Collect MSIX
+            shell: pwsh
+            run: |
+              Copy-Item "$env:RUNNER_TEMP/msix-project/artifacts/*.msix" .
+              Get-ChildItem *.msix | Select-Object Name, Length
+
+          - name: Upload Windows packages
+            uses: actions/upload-artifact@v4
+            with:
+              name: Banye-${{ steps.tag.outputs.tag }}-windows
+              path: |
+                Banye-${{ steps.tag.outputs.tag }}-windows.zip
+                Banye-${{ steps.tag.outputs.tag }}-windows.msix
+              if-no-files-found: error
+
+      publish:
+        name: "publish release"
+        needs: [build-android, build-windows]
+        runs-on: "ubuntu-latest"
+        timeout-minutes: 10
+        permissions:
+          contents: write
+          # download-artifact 需要读本仓 artifact
+          actions: read
+        steps:
+          - name: Resolve tag
+            id: tag
+            env:
+              INPUT_TAG: ${{ inputs.tag }}
+            run: |
+              if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+                tag="$INPUT_TAG"
+              else
+                tag="${GITHUB_REF#refs/tags/}"
+              fi
+              if [[ ! "$tag" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.[0-9]$ ]]; then
+                echo "::error::Invalid release tag"
+                exit 1
+              fi
+              printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+            shell: bash
+
+          - name: Clone repository
+            uses: actions/checkout@v4
+            with:
+              ref: refs/tags/${{ steps.tag.outputs.tag }}
+              fetch-depth: 0
+
+          # 不能落进 assets/ —— 那是仓库自己的 Flutter 资源目录，
+          # 混进去会让 files 通配连 assets/images 之类的目录一起抓。
+          - name: Download build outputs
+            uses: actions/download-artifact@v4
+            with:
+              pattern: Banye-${{ steps.tag.outputs.tag }}-*
+              path: release-assets
+              merge-multiple: true
+
+          # 三包缺一就不发版：宁可这次没有 Release，也不要重现
+          # 「APK 先上、Windows 隔几天才补」的半个版本。
+          - name: Verify all three packages present
+            env:
+              RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+            run: |
+              for suffix in android-arm64-v8a.apk windows.zip windows.msix; do
+                file="release-assets/Banye-$RELEASE_TAG-$suffix"
+                if [ ! -f "$file" ]; then
+                  echo "::error::Missing asset $(basename "$file")"
+                  exit 1
+                fi
+              done
+              ls -l release-assets
+            shell: bash
+
+          # 更新内容写在 annotated tag 的消息里，这里原样取出来当 Release 正文。
+          # 轻量 tag 的 %(contents) 是它指向那个 commit 的提交信息，会混进无关内容，
+          # 所以先确认 cat-file -t 是 "tag" 才采用。
+          - name: Read release notes from tag
+            run: |
+              tag="${{ steps.tag.outputs.tag }}"
+              git fetch --tags --force --quiet origin "refs/tags/$tag:refs/tags/$tag" || true
+              if [ "$(git cat-file -t "refs/tags/$tag" 2>/dev/null || true)" = "tag" ]; then
+                git tag -l --format='%(contents)' "$tag" > release-notes.md
+              fi
+              if [ ! -s release-notes.md ]; then
+                printf '个人自用，非官方。安装包：Android `arm64-v8a` APK、Windows 便携 ZIP、Windows 未签名 MSIX。\n' > release-notes.md
+              fi
+              cat release-notes.md
+            shell: bash
+
+          - name: Create release
+            uses: softprops/action-gh-release@v2
+            with:
+              tag_name: ${{ steps.tag.outputs.tag }}
+              name: ${{ steps.tag.outputs.tag }}
+              body_path: release-notes.md
+              files: release-assets/*
+              fail_on_unmatched_files: true

@@ -1,0 +1,31 @@
+import 'package:banye/services/network/acceleration_mode.dart';
+import 'package:banye/services/storage/storage.dart';
+
+enum BangumiAcceleration implements AccelerationMode {
+  direct,
+  ech,
+  mirror;
+
+  static BangumiAcceleration get current => switch (GStorage.getSetting(
+    SettingsKeys.bangumiAcceleration,
+  )) {
+    'direct' => direct,
+    'ech' => ech,
+    'mirror' => mirror,
+    _ => GStorage.getSetting(SettingsKeys.enableBangumiProxy) ? mirror : direct,
+  };
+
+  @override
+  String get label => switch (this) {
+    direct => '直连',
+    ech => 'ECH',
+    mirror => '镜像',
+  };
+
+  @override
+  String get description => switch (this) {
+    direct => '访问官方接口',
+    ech => '启用加密握手（默认）',
+    mirror => '使用镜像接口',
+  };
+}

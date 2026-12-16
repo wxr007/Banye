@@ -1,0 +1,353 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_mobx/flutter_mobx.dart';
+import 'package:banye/bean/dialog/dialog_helper.dart';
+import 'package:banye/bean/settings/settings_detail_scaffold.dart';
+import 'package:banye/bean/widget/empty_state_widget.dart';
+import 'package:banye/pages/plugin_editor/rule_management_widgets.dart';
+import 'package:banye/plugins/plugins.dart';
+import 'package:banye/plugins/plugins_controller.dart';
+import 'package:banye/services/plugin/plugin_credentials_store.dart';
+
+/// 列出已安装且声明了登录流程的规则，让用户为每条规则填一份账号。
+///
+/// 凭据只留在这台设备上：写进独立的 Hive box，且只会发给该规则自己的登录接口。
+class RuleAccountsPage extends StatefulWidget {
+  const RuleAccountsPage({super.key, required this.controller});
+
+  final PluginsController controller;
+
+  @override
+  State<RuleAccountsPage> createState() => _RuleAccountsPageState();
+}
+
+class _RuleAccountsPageState extends State<RuleAccountsPage> {
+  final PluginCredentialsStore _store = PluginCredentialsStore.instance;
+
+  List<Plugin> get _authRules =>
+      widget.controller.pluginList.where((rule) => rule.authEnabled).toList();
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsDetailScaffold(
+      title: const Text('规则账号'),
+      body: SafeArea(
+        top: false,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1000),
+            child: Observer(builder: (context) {
+              final rules = _authRules;
+              if (rules.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: GeneralEmptyState(
+                    icon: Icons.key_off_rounded,
+                    title: '没有需要登录的规则',
+                  ),
+                );
+              }
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                children: [
+                  const RulePageIntro(
+                    title: '规则账号',
+                    description: '部分规则需要登录后才能取到播放地址。账号只保存在本机，'
+                        '仅发送给该规则自己的登录接口。',
+                    icon: Icons.key_rounded,
+                  ),
+                  const SizedBox(height: 16),
+                  for (final rule in rules) ...[
+                    _AccountCard(
+                      plugin: rule,
+                      store: _store,
+                      onChanged: () => setState(() {}),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                ],
+              );
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AccountCard extends StatelessWidget {
+  const _AccountCard({
+    required this.plugin,
+    required this.store,
+    required this.onChanged,
+  });
+
+  final Plugin plugin;
+  final PluginCredentialsStore store;
+  final VoidCallback onChanged;
+
+  bool get _configured => store.hasCredentials(plugin.name);
+
+  Future<void> _edit(BuildContext context) async {
+    final hadPassword = store.hasCredentials(plugin.name);
+    final result = await KazumiDialog.show<_AccountResult>(
+      builder: (context) => _AccountDialog(
+        pluginName: plugin.name,
+        initialUsername: store.usernameFor(plugin.name) ?? '',
+        passwordOptional: hadPassword,
+        hasStoredPassword: hadPassword,
+        initialPassword: hadPassword
+            ? (store.passwordFor(plugin.name) ?? '')
+            : '',
+      ),
+    );
+    if (result == null) return;
+    if (result.password.isEmpty) {
+      // 对话框只在已存过密码时才允许留空，此时表示「沿用当前密码」。
+      final saved = await store.saveUsername(plugin.name, result.username);
+      if (!saved) return;
+    } else {
+      await store.saveCredentials(
+        plugin.name,
+        username: result.username,
+        password: result.password,
+      );
+      // 换了新密码，用旧密码拿到的令牌必须作废。
+      await store.clearToken(plugin.name);
+    }
+    onChanged();
+    if (context.mounted) {
+      KazumiDialog.showToast(context: context, message: '账号已保存');
+    }
+  }
+
+  Future<void> _clear(BuildContext context) async {
+    final confirmed = await KazumiDialog.show<bool>(
+      builder: (context) => AlertDialog(
+        title: const Text('清除账号'),
+        content: Text('清除「${plugin.name}」的账号与缓存令牌？'),
+        actions: [
+          TextButton(
+            onPressed: () => KazumiDialog.dismiss(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => KazumiDialog.dismiss(popWith: true),
+            child: const Text('清除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await store.clearAll(plugin.name);
+    onChanged();
+    if (context.mounted) {
+      KazumiDialog.showToast(context: context, message: '账号已清除');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+        child: Row(
+          children: [
+            Icon(
+              _configured ? Icons.key_rounded : Icons.key_off_rounded,
+              color: _configured ? colors.primary : colors.onSurfaceVariant,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(plugin.name,
+                      style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 2),
+                  Text(
+                    _configured
+                        ? '已保存账号 ${store.usernameFor(plugin.name) ?? ''}'
+                        : '需要登录',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: _configured
+                              ? colors.onSurfaceVariant
+                              : colors.error,
+                        ),
+                  ),
+                ],
+              ),
+            ),
+            if (_configured)
+              IconButton(
+                tooltip: '清除账号',
+                onPressed: () => unawaited(_clear(context)),
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
+            TextButton(
+              onPressed: () => unawaited(_edit(context)),
+              child: Text(_configured ? '修改' : '设置账号'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AccountResult {
+  const _AccountResult({required this.username, required this.password});
+
+  final String username;
+  final String password;
+}
+
+class _AccountDialog extends StatefulWidget {
+  const _AccountDialog({
+    required this.pluginName,
+    required this.initialUsername,
+    this.initialPassword = '',
+    this.passwordOptional = false,
+    this.hasStoredPassword = false,
+  });
+
+  final String pluginName;
+  final String initialUsername;
+
+  /// 为 true 时密码框可以留空，表示「沿用已存的密码」。
+  final bool passwordOptional;
+
+  /// 是否已存过密码；为 true 时会把已存密码预填进去，让用户确认存的是什么。
+  final bool hasStoredPassword;
+
+  /// 用来预填的已存密码，没存过时为空串。
+  final String initialPassword;
+
+  @override
+  State<_AccountDialog> createState() => _AccountDialogState();
+}
+
+class _AccountDialogState extends State<_AccountDialog> {
+  late final TextEditingController _username =
+      TextEditingController(text: widget.initialUsername);
+  late final TextEditingController _password =
+      TextEditingController(text: widget.initialPassword);
+  String? _error;
+
+  // 已存密码会预填但默认隐藏；只有用户点开眼睛图标才显示明文
+  // （也可以点开确认后再保存）。已存过密码而输入框为空，表示「沿用已存的」。
+  bool _obscured = true;
+
+  @override
+  void dispose() {
+    _username.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pastePassword() async {
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text?.trim() ?? '';
+      if (!mounted) return;
+      if (text.isEmpty) {
+        KazumiDialog.showToast(context: context, message: '剪贴板为空');
+        return;
+      }
+      setState(() {
+        _password.text = text;
+        _error = null;
+      });
+    } catch (_) {
+      if (mounted) {
+        KazumiDialog.showToast(context: context, message: '读取剪贴板失败');
+      }
+    }
+  }
+
+  void _submit() {
+    final username = _username.text.trim();
+    final password = _password.text;
+    if (username.isEmpty || (password.isEmpty && !widget.passwordOptional)) {
+      setState(() => _error = '请填写账号与密码');
+      return;
+    }
+    KazumiDialog.dismiss(
+      popWith: _AccountResult(username: username, password: password),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.pluginName),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _username,
+              autofocus: true,
+              textInputAction: TextInputAction.next,
+              decoration: ruleInputDecoration(context, label: '账号'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _password,
+              obscureText: _obscured,
+              onSubmitted: (_) => _submit(),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              decoration: ruleInputDecoration(
+                context,
+                label: '密码',
+                hint: widget.passwordOptional ? '留空则不修改' : null,
+              ).copyWith(
+                errorText: _error,
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: '粘贴密码',
+                      icon: const Icon(Icons.content_paste_rounded, size: 20),
+                      onPressed: _pastePassword,
+                    ),
+                    IconButton(
+                      tooltip: _obscured ? '显示密码' : '隐藏密码',
+                      icon: Icon(
+                        _obscured
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        size: 20,
+                      ),
+                      onPressed: () => setState(() => _obscured = !_obscured),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '账号保存在本机，只发送给该规则的登录接口。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => KazumiDialog.dismiss(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('保存')),
+      ],
+    );
+  }
+}
