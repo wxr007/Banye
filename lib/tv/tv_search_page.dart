@@ -198,7 +198,7 @@ class _TvSearchPageState extends State<TvSearchPage> {
         _controller.searchHistories.take(12).toList();
     if (histories.isEmpty) {
       return TvMessageCard(
-        icon: Icons.magnifyingglass_rounded,
+        icon: Icons.search_rounded,
         title: '搜索番剧',
         subtitle: '输入关键词搜索你喜欢的番剧',
         autofocus: false,

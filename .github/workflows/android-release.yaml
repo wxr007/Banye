@@ -60,7 +60,7 @@
               else
                 tag="${GITHUB_REF#refs/tags/}"
               fi
-              if [[ ! "$tag" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.[0-9]$ ]]; then
+              if [[ ! "$tag" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.[0-9]+$ ]]; then
                 echo "::error::Invalid release tag"
                 exit 1
               fi
@@ -202,7 +202,7 @@
             shell: pwsh
             run: |
               $tag = if ("$env:GITHUB_EVENT_NAME" -eq 'workflow_dispatch') { "$env:INPUT_TAG" } else { "${{ github.ref_name }}" }
-              if ($tag -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.[0-9]$') { throw 'Invalid release tag' }
+              if ($tag -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.[0-9]+$') { throw 'Invalid release tag' }
               "tag=$tag" >> $env:GITHUB_OUTPUT
 
           - name: Clone repository
@@ -329,7 +329,7 @@
               else
                 tag="${GITHUB_REF#refs/tags/}"
               fi
-              if [[ ! "$tag" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.[0-9]$ ]]; then
+              if [[ ! "$tag" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.[0-9]+$ ]]; then
                 echo "::error::Invalid release tag"
                 exit 1
               fi

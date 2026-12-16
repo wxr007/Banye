@@ -865,8 +865,10 @@ class _TvVideoPageState extends State<TvVideoPage> {
   String _formatDuration(Duration duration) {
     if (duration.isNegative) duration = Duration.zero;
     final int hours = duration.inHours;
-    final int minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final int seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final String minutes =
+        duration.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final String seconds =
+        duration.inSeconds.remainder(60).toString().padLeft(2, '0');
     if (hours > 0) return '$hours:$minutes:$seconds';
     return '${duration.inMinutes}:$seconds';
   }
