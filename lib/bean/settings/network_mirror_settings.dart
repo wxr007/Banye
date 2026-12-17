@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:banye/bean/dialog/dialog_helper.dart';
 import 'package:banye/bean/settings/settings_list.dart';
 import 'package:banye/services/network/acceleration_mode.dart';
@@ -9,7 +10,9 @@ import 'package:banye/services/network/image_acceleration.dart';
 import 'package:banye/services/network/image_quality.dart';
 import 'package:banye/services/network/rules_mirror.dart';
 import 'package:banye/services/network/rules_mirror_probe.dart';
+import 'package:banye/services/platform/tv_mode.dart';
 import 'package:banye/services/storage/storage.dart';
+import 'package:banye/tv/tv_focusable.dart';
 import 'package:banye/utils/speed_tier.dart';
 
 /// 弹出加速档位选择器，各模式列表共用。
@@ -27,8 +30,7 @@ Future<bool> selectAccelerationMode<T extends AccelerationMode>(
   Future<void> Function(
     void Function(AccelerationProbe result) onResult, {
     bool force,
-  })?
-  probe,
+  })? probe,
 }) async {
   final selected = await KazumiDialog.show<T>(
     context: context,
@@ -94,8 +96,7 @@ class _AccelerationModeDialog<T extends AccelerationMode>
   final Future<void> Function(
     void Function(AccelerationProbe result) onResult, {
     bool force,
-  })?
-  probe;
+  })? probe;
 
   @override
   State<_AccelerationModeDialog<T>> createState() =>
@@ -110,9 +111,25 @@ class _AccelerationModeDialogState<T extends AccelerationMode>
   /// 每次重测递增，用来丢弃上一轮迟到的回调。
   int _probeGeneration = 0;
 
+  late final List<FocusNode> _modeFocusNodes;
+  late int _focusedIndex;
+
   @override
   void initState() {
     super.initState();
+    _modeFocusNodes = List.generate(
+      widget.modes.length,
+      (i) => FocusNode(debugLabel: 'AccelerationMode$i'),
+    );
+    final currentIndex = widget.modes.indexOf(widget.current);
+    _focusedIndex = currentIndex >= 0 ? currentIndex : 0;
+    if (TvMode.isTv) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _modeFocusNodes.isEmpty) return;
+        final node = _modeFocusNodes[_focusedIndex];
+        if (node.context != null) node.requestFocus();
+      });
+    }
     // 只有带探测的对话框才进入「测速中」；其余（番剧条目、图片加速等）
     // 本来就没有测速，置 true 会让它们一直卡在「测速中…」。
     if (widget.probe == null) {
@@ -120,6 +137,14 @@ class _AccelerationModeDialogState<T extends AccelerationMode>
     }
     _probing = true;
     _startProbe();
+  }
+
+  @override
+  void dispose() {
+    for (final node in _modeFocusNodes) {
+      node.dispose();
+    }
+    super.dispose();
   }
 
   // 打开时先吃缓存；标题栏的闪电按钮强制重测，跳过缓存。
@@ -132,31 +157,33 @@ class _AccelerationModeDialogState<T extends AccelerationMode>
     _probes = const {};
     unawaited(
       probe((result) {
-            // 上一轮还没回来就重测时，旧结果不能盖到新一轮上。
-            if (!mounted || generation != _probeGeneration) {
-              return;
-            }
-            setState(() {
-              _probes = {..._probes, result.mode: result};
-            });
-          }, force: force)
+        // 上一轮还没回来就重测时，旧结果不能盖到新一轮上。
+        if (!mounted || generation != _probeGeneration) {
+          return;
+        }
+        setState(() {
+          _probes = {..._probes, result.mode: result};
+        });
+      }, force: force)
           .then((_) {
-            if (!mounted || generation != _probeGeneration) {
-              return;
-            }
-            setState(() => _probing = false);
-          })
-          .catchError((Object _) {
-            if (mounted && generation == _probeGeneration) {
-              setState(() => _probing = false);
-            }
-          }),
+        if (!mounted || generation != _probeGeneration) {
+          return;
+        }
+        setState(() => _probing = false);
+      }).catchError((Object _) {
+        if (mounted && generation == _probeGeneration) {
+          setState(() => _probing = false);
+        }
+      }),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    if (TvMode.isTv) {
+      return _buildTvDialog(context, theme);
+    }
     return SimpleDialog(
       title: Row(
         children: [
@@ -226,6 +253,242 @@ class _AccelerationModeDialogState<T extends AccelerationMode>
     );
   }
 
+  /// 电视端选择弹窗：使用显式焦点节点与方向键处理，避免 RadioListTile
+  /// 默认焦点遍历把焦点带出弹窗或直接关闭弹窗。
+  Widget _buildTvDialog(BuildContext context, ThemeData theme) {
+    final colors = theme.colorScheme;
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 96, vertical: 40),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 720,
+          maxHeight: MediaQuery.sizeOf(context).height * 0.84,
+        ),
+        child: Material(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(28),
+          clipBehavior: Clip.antiAlias,
+          child: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: _handleTvDialogKeyEvent,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(26, 22, 20, 14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          widget.title,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: colors.onSurface,
+                          ),
+                        ),
+                      ),
+                      if (widget.probe != null)
+                        Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: _probing
+                              ? SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: colors.primary,
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.bolt_rounded,
+                                  color: colors.primary,
+                                  semanticLabel: '自动检测延迟',
+                                ),
+                        ),
+                    ],
+                  ),
+                ),
+                Divider(
+                    height: 1,
+                    color: colors.outlineVariant.withValues(alpha: 0.5)),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < widget.modes.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 10),
+                          _buildTvOption(context, theme, i, widget.modes[i]),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTvOption(
+    BuildContext context,
+    ThemeData theme,
+    int index,
+    T mode,
+  ) {
+    final colors = theme.colorScheme;
+    final bool selected = mode == widget.current;
+    return TvFocusBuilder(
+      focusNode: _modeFocusNodes[index],
+      onTap: () => Navigator.of(context).pop(mode),
+      onFocusChange: (focused) {
+        if (focused && _focusedIndex != index) {
+          setState(() => _focusedIndex = index);
+        }
+      },
+      builder: (context, focused) {
+        final foreground =
+            selected ? colors.onSecondaryContainer : colors.onSurface;
+        final suffix = _probeSuffix(mode, theme);
+        final baseColor =
+            selected ? colors.secondaryContainer : colors.surfaceContainerLow;
+        return AnimatedScale(
+          scale: focused ? 1.015 : 1.0,
+          duration: const Duration(milliseconds: 150),
+          curve: Curves.easeOut,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            curve: Curves.easeOut,
+            decoration: BoxDecoration(
+              color: focused
+                  ? Color.alphaBlend(
+                      colors.primary.withValues(alpha: 0.12),
+                      baseColor,
+                    )
+                  : baseColor,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: focused
+                    ? colors.primary
+                    : selected
+                        ? colors.secondary
+                        : colors.outlineVariant.withValues(alpha: 0.35),
+                width: focused ? 3 : 1.5,
+              ),
+              boxShadow: focused
+                  ? [
+                      BoxShadow(
+                        color: colors.primary.withValues(alpha: 0.3),
+                        blurRadius: 18,
+                        spreadRadius: 1,
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              child: Row(
+                children: [
+                  Icon(
+                    selected
+                        ? Icons.radio_button_checked_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    size: 26,
+                    color: selected ? colors.primary : colors.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          mode.label,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: foreground,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(text: mode.description),
+                              if (suffix != null)
+                                TextSpan(
+                                  text: suffix.text,
+                                  style: TextStyle(color: suffix.color),
+                                ),
+                            ],
+                          ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (focused) ...[
+                    const SizedBox(width: 10),
+                    Icon(Icons.check_circle_rounded,
+                        size: 20, color: colors.primary),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  KeyEventResult _handleTvDialogKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (isTvBackKey(event.logicalKey)) {
+      if (event is KeyDownEvent) {
+        Navigator.of(context).pop();
+      }
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+      _moveTvFocus(-1);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+      _moveTvFocus(1);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
+        event.logicalKey == LogicalKeyboardKey.arrowRight) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _moveTvFocus(int delta) {
+    if (_modeFocusNodes.isEmpty) return;
+    final bool hasModeFocus = _modeFocusNodes.any((node) => node.hasFocus);
+    int next = hasModeFocus ? _focusedIndex + delta : _focusedIndex;
+    if (next < 0) {
+      next = 0;
+    } else if (next >= _modeFocusNodes.length) {
+      next = _modeFocusNodes.length - 1;
+    }
+    _focusedIndex = next;
+    final node = _modeFocusNodes[next];
+    if (node.context != null) {
+      node.requestFocus();
+    }
+  }
+
   void _retryProbe() {
     setState(() {
       _probing = true;
@@ -273,8 +536,7 @@ class _NetworkMirrorSettingsState extends State<NetworkMirrorSettings> {
     Future<void> Function(
       void Function(AccelerationProbe result) onResult, {
       bool force,
-    })?
-    probe,
+    })? probe,
   }) async {
     final changed = await selectAccelerationMode<T>(
       context,
