@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:banye/bean/card/network_img_layer.dart';
@@ -48,6 +49,10 @@ class _TvInfoPageState extends State<TvInfoPage> {
   late final InfoController _infoController;
   late final PluginsController _pluginsController;
   late final CollectController _collectController;
+  final ScrollController _scrollController = ScrollController();
+
+  /// 连续按方向键时以动画目标为基准累加，避免滚动途中按键被吞掉。
+  double? _scrollTarget;
   bool _loadingPlaylist = false;
 
   BangumiItem get _item => _infoController.bangumiItem;
@@ -70,7 +75,49 @@ class _TvInfoPageState extends State<TvInfoPage> {
     _infoController.staffList.clear();
     _infoController.clearRelations();
     _infoController.pluginSearchResponseList.clear();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  /// 详情页只有返回、开始观看、追番状态三个可聚焦控件，简介长文本无法靠焦点
+  /// 移动滚入可见区域；这里让方向键上/下直接滚动页面，到边界时再交还焦点遍历。
+  KeyEventResult _handleScrollKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final LogicalKeyboardKey key = event.logicalKey;
+    final double direction;
+    if (key == LogicalKeyboardKey.arrowDown) {
+      direction = 1;
+    } else if (key == LogicalKeyboardKey.arrowUp) {
+      direction = -1;
+    } else {
+      return KeyEventResult.ignored;
+    }
+    if (!_scrollController.hasClients) return KeyEventResult.ignored;
+    final ScrollPosition position = _scrollController.position;
+    if (!position.hasContentDimensions || position.maxScrollExtent <= 0) {
+      return KeyEventResult.ignored;
+    }
+    final double step = TvMetrics.of(context).sp(110);
+    final double base = _scrollTarget ?? position.pixels;
+    final double target = (base + direction * step)
+        .clamp(0.0, position.maxScrollExtent)
+        .toDouble();
+    if ((target - base).abs() < 0.5) {
+      return KeyEventResult.ignored;
+    }
+    _scrollTarget = target;
+    _scrollController
+        .animateTo(
+          target,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        )
+        .whenComplete(() {
+          if (_scrollTarget == target) _scrollTarget = null;
+        });
+    return KeyEventResult.handled;
   }
 
   Future<void> _loadInfo() async {
@@ -185,256 +232,262 @@ class _TvInfoPageState extends State<TvInfoPage> {
       backgroundColor: TvColors.background,
       body: Stack(
         children: [
-          SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              m.sp(28),
-              m.sp(14),
-              m.sp(28),
-              m.sp(32),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    TvPill(
-                      onTap: () => Navigator.of(context).maybePop(),
-                      padding: EdgeInsets.all(m.sp(10)),
-                      child: Icon(Icons.arrow_back_rounded, size: m.sp(24)),
-                    ),
-                    SizedBox(width: m.sp(14)),
-                    Expanded(
-                      child: Text(
-                        _title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: TvColors.text,
-                          fontSize: m.sp(24),
-                          fontWeight: FontWeight.w700,
+          Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: _handleScrollKey,
+            child: SingleChildScrollView(
+              controller: _scrollController,
+              padding: EdgeInsets.fromLTRB(
+                m.sp(28),
+                m.sp(14),
+                m.sp(28),
+                m.sp(32),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      TvPill(
+                        onTap: () => Navigator.of(context).maybePop(),
+                        padding: EdgeInsets.all(m.sp(10)),
+                        child: Icon(Icons.arrow_back_rounded, size: m.sp(24)),
+                      ),
+                      SizedBox(width: m.sp(14)),
+                      Expanded(
+                        child: Text(
+                          _title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: TvColors.text,
+                            fontSize: m.sp(24),
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                SizedBox(height: m.sp(18)),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(m.sp(14)),
-                      child: SizedBox(
-                        width: m.sp(200),
-                        height: m.sp(200) / 0.65,
-                        child: NetworkImgLayer(
-                          src: _item.images['large'] ?? '',
+                    ],
+                  ),
+                  SizedBox(height: m.sp(18)),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(m.sp(14)),
+                        child: SizedBox(
                           width: m.sp(200),
                           height: m.sp(200) / 0.65,
-                          fit: BoxFit.cover,
+                          child: NetworkImgLayer(
+                            src: _item.images['large'] ?? '',
+                            width: m.sp(200),
+                            height: m.sp(200) / 0.65,
+                            fit: BoxFit.cover,
+                          ),
                         ),
                       ),
-                    ),
-                    SizedBox(width: m.sp(24)),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _title,
-                            style: TextStyle(
-                              color: TvColors.text,
-                              fontSize: m.sp(30),
-                              fontWeight: FontWeight.w800,
-                              height: 1.2,
-                            ),
-                          ),
-                          if (_item.name.trim().isNotEmpty &&
-                              _item.name.trim() != _title) ...[
-                            SizedBox(height: m.sp(6)),
+                      SizedBox(width: m.sp(24)),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Text(
-                              _item.name,
+                              _title,
                               style: TextStyle(
-                                color: TvColors.textSecondary,
-                                fontSize: m.sp(16),
+                                color: TvColors.text,
+                                fontSize: m.sp(30),
+                                fontWeight: FontWeight.w800,
+                                height: 1.2,
                               ),
                             ),
-                          ],
-                          SizedBox(height: m.sp(12)),
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.star_rounded,
-                                color: Colors.amber,
-                                size: m.sp(22),
-                              ),
-                              SizedBox(width: m.sp(4)),
+                            if (_item.name.trim().isNotEmpty &&
+                                _item.name.trim() != _title) ...[
+                              SizedBox(height: m.sp(6)),
                               Text(
-                                _item.ratingScore > 0
-                                    ? _item.ratingScore.toStringAsFixed(1)
-                                    : '暂无评分',
+                                _item.name,
                                 style: TextStyle(
-                                  color: TvColors.text,
-                                  fontSize: m.sp(19),
-                                  fontWeight: FontWeight.w700,
+                                  color: TvColors.textSecondary,
+                                  fontSize: m.sp(16),
                                 ),
                               ),
-                              if (_item.votes > 0) ...[
-                                SizedBox(width: m.sp(10)),
-                                Text(
-                                  '${_item.votes} 人评分',
-                                  style: TextStyle(
-                                    color: TvColors.textSecondary,
-                                    fontSize: m.sp(14),
-                                  ),
-                                ),
-                              ],
-                              if (_item.rank > 0) ...[
-                                SizedBox(width: m.sp(16)),
-                                Text(
-                                  '排名 #${_item.rank}',
-                                  style: TextStyle(
-                                    color: TvColors.textSecondary,
-                                    fontSize: m.sp(14),
-                                  ),
-                                ),
-                              ],
                             ],
-                          ),
-                          if (_item.airDate.trim().isNotEmpty) ...[
-                            SizedBox(height: m.sp(8)),
-                            Text(
-                              '首播：${_item.airDate.trim()}',
-                              style: TextStyle(
-                                color: TvColors.textSecondary,
-                                fontSize: m.sp(14),
-                              ),
-                            ),
-                          ],
-                          if (_item.tags.isNotEmpty) ...[
                             SizedBox(height: m.sp(12)),
-                            Wrap(
-                              spacing: m.sp(8),
-                              runSpacing: m.sp(8),
+                            Row(
                               children: [
-                                for (final BangumiTag tag
-                                    in _item.tags.take(10))
-                                  Container(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: m.sp(10),
-                                      vertical: m.sp(5),
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: TvColors.surfaceContainer,
-                                      borderRadius:
-                                          BorderRadius.circular(m.sp(10)),
-                                    ),
-                                    child: Text(
-                                      tag.name,
-                                      style: TextStyle(
-                                        color: TvColors.textSecondary,
-                                        fontSize: m.sp(13),
-                                      ),
+                                Icon(
+                                  Icons.star_rounded,
+                                  color: Colors.amber,
+                                  size: m.sp(22),
+                                ),
+                                SizedBox(width: m.sp(4)),
+                                Text(
+                                  _item.ratingScore > 0
+                                      ? _item.ratingScore.toStringAsFixed(1)
+                                      : '暂无评分',
+                                  style: TextStyle(
+                                    color: TvColors.text,
+                                    fontSize: m.sp(19),
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                if (_item.votes > 0) ...[
+                                  SizedBox(width: m.sp(10)),
+                                  Text(
+                                    '${_item.votes} 人评分',
+                                    style: TextStyle(
+                                      color: TvColors.textSecondary,
+                                      fontSize: m.sp(14),
                                     ),
                                   ),
+                                ],
+                                if (_item.rank > 0) ...[
+                                  SizedBox(width: m.sp(16)),
+                                  Text(
+                                    '排名 #${_item.rank}',
+                                    style: TextStyle(
+                                      color: TvColors.textSecondary,
+                                      fontSize: m.sp(14),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            if (_item.airDate.trim().isNotEmpty) ...[
+                              SizedBox(height: m.sp(8)),
+                              Text(
+                                '首播：${_item.airDate.trim()}',
+                                style: TextStyle(
+                                  color: TvColors.textSecondary,
+                                  fontSize: m.sp(14),
+                                ),
+                              ),
+                            ],
+                            if (_item.tags.isNotEmpty) ...[
+                              SizedBox(height: m.sp(12)),
+                              Wrap(
+                                spacing: m.sp(8),
+                                runSpacing: m.sp(8),
+                                children: [
+                                  for (final BangumiTag tag
+                                      in _item.tags.take(10))
+                                    Container(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: m.sp(10),
+                                        vertical: m.sp(5),
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: TvColors.surfaceContainer,
+                                        borderRadius:
+                                            BorderRadius.circular(m.sp(10)),
+                                      ),
+                                      child: Text(
+                                        tag.name,
+                                        style: TextStyle(
+                                          color: TvColors.textSecondary,
+                                          fontSize: m.sp(13),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                            SizedBox(height: m.sp(20)),
+                            Row(
+                              children: [
+                                TvPill(
+                                  selected: true,
+                                  autofocus: true,
+                                  onTap: _startWatching,
+                                  borderRadius: m.sp(16),
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: m.sp(24),
+                                    vertical: m.sp(13),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.play_arrow_rounded,
+                                        size: m.sp(24),
+                                      ),
+                                      SizedBox(width: m.sp(6)),
+                                      Text(
+                                        '开始观看',
+                                        style: TextStyle(
+                                          fontSize: m.sp(18),
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                SizedBox(width: m.sp(14)),
+                                Observer(
+                                  builder: (context) {
+                                    // 订阅收藏列表变化以刷新状态文案。
+                                    _collectController.collectibles.length;
+                                    final CollectType type =
+                                        CollectType.fromValue(
+                                      _collectController.getCollectType(_item),
+                                    );
+                                    return TvPill(
+                                      onTap: _openCollectPicker,
+                                      borderRadius: m.sp(16),
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: m.sp(22),
+                                        vertical: m.sp(13),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            type.isCollected
+                                                ? Icons.favorite_rounded
+                                                : Icons.favorite_border_rounded,
+                                            size: m.sp(20),
+                                          ),
+                                          SizedBox(width: m.sp(8)),
+                                          Text(
+                                            type.isCollected
+                                                ? '追番状态：${type.label}'
+                                                : '追番状态：未收藏',
+                                            style: TextStyle(
+                                              fontSize: m.sp(16),
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
                               ],
                             ),
                           ],
-                          SizedBox(height: m.sp(20)),
-                          Row(
-                            children: [
-                              TvPill(
-                                selected: true,
-                                autofocus: true,
-                                onTap: _startWatching,
-                                borderRadius: m.sp(16),
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: m.sp(24),
-                                  vertical: m.sp(13),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.play_arrow_rounded,
-                                      size: m.sp(24),
-                                    ),
-                                    SizedBox(width: m.sp(6)),
-                                    Text(
-                                      '开始观看',
-                                      style: TextStyle(
-                                        fontSize: m.sp(18),
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              SizedBox(width: m.sp(14)),
-                              Observer(
-                                builder: (context) {
-                                  // 订阅收藏列表变化以刷新状态文案。
-                                  _collectController.collectibles.length;
-                                  final CollectType type =
-                                      CollectType.fromValue(
-                                    _collectController.getCollectType(_item),
-                                  );
-                                  return TvPill(
-                                    onTap: _openCollectPicker,
-                                    borderRadius: m.sp(16),
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: m.sp(22),
-                                      vertical: m.sp(13),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          type.isCollected
-                                              ? Icons.favorite_rounded
-                                              : Icons.favorite_border_rounded,
-                                          size: m.sp(20),
-                                        ),
-                                        SizedBox(width: m.sp(8)),
-                                        Text(
-                                          type.isCollected
-                                              ? '追番状态：${type.label}'
-                                              : '追番状态：未收藏',
-                                          style: TextStyle(
-                                            fontSize: m.sp(16),
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
-                              ),
-                            ],
-                          ),
-                        ],
+                        ),
                       ),
+                    ],
+                  ),
+                  SizedBox(height: m.sp(26)),
+                  Text(
+                    '简介',
+                    style: TextStyle(
+                      color: TvColors.text,
+                      fontSize: m.sp(20),
+                      fontWeight: FontWeight.w700,
                     ),
-                  ],
-                ),
-                SizedBox(height: m.sp(26)),
-                Text(
-                  '简介',
-                  style: TextStyle(
-                    color: TvColors.text,
-                    fontSize: m.sp(20),
-                    fontWeight: FontWeight.w700,
                   ),
-                ),
-                SizedBox(height: m.sp(10)),
-                Text(
-                  _item.summary.trim().isEmpty ? '暂无简介' : _item.summary.trim(),
-                  style: TextStyle(
-                    color: TvColors.textSecondary,
-                    fontSize: m.sp(16),
-                    height: 1.6,
+                  SizedBox(height: m.sp(10)),
+                  Text(
+                    _item.summary.trim().isEmpty ? '暂无简介' : _item.summary.trim(),
+                    style: TextStyle(
+                      color: TvColors.textSecondary,
+                      fontSize: m.sp(16),
+                      height: 1.6,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           if (_loadingPlaylist)
