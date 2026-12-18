@@ -153,35 +153,44 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
             onClose: widget.onClose,
           ),
           Expanded(
-            child: Scrollbar(
-              controller: _scrollController,
-              child: CustomScrollView(
-                controller: _scrollController,
-                slivers: [
-                  SliverPadding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    sliver: SliverList.builder(
-                      itemCount: widget.groups.length,
-                      findChildIndexCallback: (key) {
-                        final index = widget.groups
-                            .indexWhere((group) => ValueKey(group.name) == key);
-                        return index < 0 ? null : index;
-                      },
-                      itemBuilder: (context, index) {
-                        final group = widget.groups[index];
-                        return Padding(
-                          key: ValueKey(group.name),
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _buildSourceGroup(group),
-                        );
-                      },
-                    ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final double availableWidth = constraints.maxWidth - 48;
+                final int columns = _tableColumnCount(availableWidth);
+                final int rowCount =
+                    (widget.groups.length + columns - 1) ~/ columns;
+                return Scrollbar(
+                  controller: _scrollController,
+                  child: CustomScrollView(
+                    controller: _scrollController,
+                    slivers: [
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        sliver: SliverList.builder(
+                          itemCount: rowCount,
+                          itemBuilder: (context, index) {
+                            final int start = index * columns;
+                            final int end =
+                                start + columns > widget.groups.length
+                                    ? widget.groups.length
+                                    : start + columns;
+                            final rowGroups = widget.groups.sublist(start, end);
+                            return _buildSourceTableRow(
+                              context,
+                              rowGroups,
+                              columns,
+                            );
+                          },
+                        ),
+                      ),
+                      const SliverToBoxAdapter(
+                        child:
+                            SafeArea(top: false, child: SizedBox(height: 24)),
+                      ),
+                    ],
                   ),
-                  const SliverToBoxAdapter(
-                    child: SafeArea(top: false, child: SizedBox(height: 24)),
-                  ),
-                ],
-              ),
+                );
+              },
             ),
           ),
         ],
@@ -189,7 +198,52 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
     );
   }
 
-  Widget _buildSourceGroup(_SourceSearchGroup group) {
+  int _tableColumnCount(double availableWidth) {
+    if (availableWidth >= 1400) return 4;
+    if (availableWidth >= 900) return 3;
+    if (availableWidth >= 320) return 2;
+    return 1;
+  }
+
+  Widget _buildSourceTableRow(
+    BuildContext context,
+    List<_SourceSearchGroup> rowGroups,
+    int columns,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < columns; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: i < rowGroups.length
+                      ? _buildSourceCell(rowGroups[i])
+                      : const SizedBox.shrink(),
+                ),
+              ],
+            ],
+          ),
+          for (final group in rowGroups)
+            _animateSize(
+              (_display[group.name] ?? _SourceDisplay.collapsed) ==
+                      _SourceDisplay.collapsed
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 8, bottom: 4),
+                      child: _buildSourceDetail(group),
+                    ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSourceCell(_SourceSearchGroup group) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final display = _display[group.name] ?? _SourceDisplay.collapsed;
@@ -201,70 +255,114 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
     void toggle() => _setDisplay(group.name,
         collapsed ? _SourceDisplay.preview : _SourceDisplay.collapsed);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        KeyedSubtree(
-          key: _headerKeys.putIfAbsent(group.name, GlobalKey.new),
-          child: Row(
-            children: [
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  button: true,
-                  expanded: !collapsed,
-                  label: '来源规则：${group.name}，${group.statusLabel}',
-                  onTap: toggle,
-                  excludeSemantics: true,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: toggle,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 48),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-                          child: Row(
+    return KeyedSubtree(
+      key: _headerKeys.putIfAbsent(group.name, GlobalKey.new),
+      child: AnimatedContainer(
+        duration: duration,
+        curve: _expandCurve,
+        constraints: const BoxConstraints(minHeight: 56),
+        decoration: BoxDecoration(
+          color: collapsed
+              ? colors.surfaceContainerLow
+              : Color.alphaBlend(
+                  colors.primary.withValues(alpha: 0.08),
+                  colors.surfaceContainerLow,
+                ),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: collapsed
+                ? colors.outlineVariant.withValues(alpha: 0.55)
+                : colors.primary.withValues(alpha: 0.65),
+            width: collapsed ? 1 : 1.5,
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                button: true,
+                expanded: !collapsed,
+                label: '来源规则：${group.name}，${group.statusLabel}',
+                onTap: toggle,
+                excludeSemantics: true,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: toggle,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
                             children: [
                               Expanded(
-                                  child: Text(
-                                group.name,
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              )),
-                              const SizedBox(width: 8),
-                              Text(
-                                group.statusLabelWithElapsed,
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: speedTierColor(
-                                    group.speedTier,
-                                    colors.onSurfaceVariant,
+                                child: Text(
+                                  group.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelLarge?.copyWith(
+                                    color: colors.onSurface,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 4),
                               AnimatedRotation(
                                 turns: collapsed ? 0 : 0.5,
                                 duration: duration,
                                 curve: _expandCurve,
-                                child: Icon(Icons.expand_more_rounded,
-                                    size: 20, color: colors.onSurfaceVariant),
+                                child: Icon(
+                                  Icons.expand_more_rounded,
+                                  size: 18,
+                                  color: colors.onSurfaceVariant,
+                                ),
                               ),
                             ],
                           ),
-                        ),
+                          const SizedBox(height: 2),
+                          Text(
+                            group.statusLabelWithElapsed,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: speedTierColor(
+                                group.speedTier,
+                                colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
               ),
-              _buildSourceMenu(group),
-            ],
-          ),
+            ),
+            const SizedBox(width: 2),
+            SizedBox(
+              width: 36,
+              child: Center(child: _buildSourceMenu(group)),
+            ),
+            const SizedBox(width: 4),
+          ],
         ),
-        if (!collapsed && group.keyword != widget.keyword)
+      ),
+    );
+  }
+
+  Widget _buildSourceDetail(_SourceSearchGroup group) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final display = _display[group.name] ?? _SourceDisplay.collapsed;
+    final showAll = display == _SourceDisplay.expanded;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (group.keyword != widget.keyword)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
             child: Text(
@@ -273,12 +371,7 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
                   ?.copyWith(color: colors.onSurfaceVariant),
             ),
           ),
-        _animateSize(
-          collapsed
-              ? const SizedBox.shrink()
-              : _buildSourceBody(group,
-                  showAll: display == _SourceDisplay.expanded),
-        ),
+        _buildSourceBody(group, showAll: showAll),
       ],
     );
   }
@@ -372,8 +465,16 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
           animated: true,
           builder: (context, toggle) => IconButton(
             tooltip: '${group.name} 的更多操作',
-            icon: const Icon(Icons.more_horiz_rounded, size: 20),
+            icon: const Icon(Icons.more_horiz_rounded, size: 18),
             onPressed: toggle,
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            style: IconButton.styleFrom(
+              minimumSize: const Size(34, 34),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
           ),
           menuChildren: [
             KazumiMenuItem(
