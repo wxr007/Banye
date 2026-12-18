@@ -524,11 +524,87 @@ Future<bool> showTvConfirmDialog(
   final bool? result = await showDialog<bool>(
     context: context,
     barrierColor: Colors.black54,
-    builder: (dialogContext) {
-      final m = TvMetrics.of(dialogContext);
-      return Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: EdgeInsets.all(m.sp(48)),
+    builder: (dialogContext) => _TvConfirmDialog(
+      title: title,
+      message: message,
+      confirmLabel: confirmLabel,
+      cancelLabel: cancelLabel,
+    ),
+  );
+  return result ?? false;
+}
+
+class _TvConfirmDialog extends StatefulWidget {
+  const _TvConfirmDialog({
+    required this.title,
+    this.message,
+    required this.confirmLabel,
+    required this.cancelLabel,
+  });
+
+  final String title;
+  final String? message;
+  final String confirmLabel;
+  final String cancelLabel;
+
+  @override
+  State<_TvConfirmDialog> createState() => _TvConfirmDialogState();
+}
+
+class _TvConfirmDialogState extends State<_TvConfirmDialog> {
+  final FocusNode _cancelFocus = FocusNode(debugLabel: 'tv-confirm-cancel');
+  final FocusNode _confirmFocus = FocusNode(debugLabel: 'tv-confirm-ok');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _cancelFocus.context != null) {
+        _cancelFocus.requestFocus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _cancelFocus.dispose();
+    _confirmFocus.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (isTvBackKey(event.logicalKey)) {
+      if (event is KeyDownEvent) {
+        Navigator.of(context).pop(false);
+      }
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
+        event.logicalKey == LogicalKeyboardKey.arrowUp) {
+      _cancelFocus.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight ||
+        event.logicalKey == LogicalKeyboardKey.arrowDown) {
+      _confirmFocus.requestFocus();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = TvMetrics.of(context);
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: EdgeInsets.all(m.sp(48)),
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: _handleKeyEvent,
         child: Container(
           constraints: BoxConstraints(maxWidth: m.sp(680)),
           padding: EdgeInsets.all(m.sp(28)),
@@ -542,17 +618,17 @@ Future<bool> showTvConfirmDialog(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                title,
+                widget.title,
                 style: TextStyle(
                   color: TvColors.text,
                   fontSize: m.sp(22),
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              if (message != null && message.isNotEmpty) ...[
+              if (widget.message != null && widget.message!.isNotEmpty) ...[
                 SizedBox(height: m.sp(12)),
                 Text(
-                  message,
+                  widget.message!,
                   style: TextStyle(
                     color: TvColors.textSecondary,
                     fontSize: m.sp(16),
@@ -565,33 +641,33 @@ Future<bool> showTvConfirmDialog(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TvPill(
-                    autofocus: true,
-                    onTap: () => Navigator.of(dialogContext).pop(false),
+                    focusNode: _cancelFocus,
+                    onTap: () => Navigator.of(context).pop(false),
                     padding: EdgeInsets.symmetric(
                       horizontal: m.sp(20),
                       vertical: m.sp(10),
                     ),
-                    child: Text(cancelLabel),
+                    child: Text(widget.cancelLabel),
                   ),
                   SizedBox(width: m.sp(12)),
                   TvPill(
+                    focusNode: _confirmFocus,
                     selected: true,
-                    onTap: () => Navigator.of(dialogContext).pop(true),
+                    onTap: () => Navigator.of(context).pop(true),
                     padding: EdgeInsets.symmetric(
                       horizontal: m.sp(20),
                       vertical: m.sp(10),
                     ),
-                    child: Text(confirmLabel),
+                    child: Text(widget.confirmLabel),
                   ),
                 ],
               ),
             ],
           ),
         ),
-      );
-    },
-  );
-  return result ?? false;
+      ),
+    );
+  }
 }
 
 /// 按屏幕逻辑宽度计算网格列数。

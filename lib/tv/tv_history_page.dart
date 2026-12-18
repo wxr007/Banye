@@ -23,6 +23,7 @@ class _TvHistoryPageState extends State<TvHistoryPage> {
   late final HistoryPlaybackService _playbackService;
   final FocusNode _firstCardFocus = FocusNode(debugLabel: 'tv-history-first');
   bool _opening = false;
+  bool _clearing = false;
 
   @override
   void initState() {
@@ -63,6 +64,7 @@ class _TvHistoryPageState extends State<TvHistoryPage> {
   }
 
   Future<void> _clearAll() async {
+    if (_clearing) return;
     final confirmed = await showTvConfirmDialog(
       context,
       title: '清空全部观看历史？',
@@ -70,9 +72,19 @@ class _TvHistoryPageState extends State<TvHistoryPage> {
       confirmLabel: '清空',
     );
     if (!confirmed || !mounted) return;
-    await _controller.clearAll();
-    if (mounted) {
-      KazumiDialog.showToast(message: '已清空观看历史', context: context);
+    setState(() => _clearing = true);
+    try {
+      await _controller.clearAll();
+      if (mounted) {
+        setState(() {});
+        KazumiDialog.showToast(message: '已清空观看历史', context: context);
+      }
+    } catch (_) {
+      if (mounted) {
+        KazumiDialog.showToast(message: '清空观看历史失败', context: context);
+      }
+    } finally {
+      if (mounted) setState(() => _clearing = false);
     }
   }
 
@@ -115,8 +127,7 @@ class _TvHistoryPageState extends State<TvHistoryPage> {
           builder: (context) {
             final List<History> items = _controller.histories.toList()
               ..sort(
-                (a, b) =>
-                    b.displayWatchTime.compareTo(a.displayWatchTime),
+                (a, b) => b.displayWatchTime.compareTo(a.displayWatchTime),
               );
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -289,10 +300,10 @@ class _TvHistoryCard extends StatelessWidget {
     final String title = history.bangumiItem.nameCn.trim().isEmpty
         ? history.bangumiItem.name
         : history.bangumiItem.nameCn;
-    final String sourceLabel =
-        HistoryEntryKind.normalize(history.entryKind) == HistoryEntryKind.offline
-            ? '缓存'
-            : history.adapterName;
+    final String sourceLabel = HistoryEntryKind.normalize(history.entryKind) ==
+            HistoryEntryKind.offline
+        ? '缓存'
+        : history.adapterName;
     return TvFocusable(
       autofocus: autofocus,
       focusNode: focusNode,
