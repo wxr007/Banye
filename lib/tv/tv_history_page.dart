@@ -232,13 +232,14 @@ class _TvHistoryPageState extends State<TvHistoryPage> {
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        final int columns = tvWideColumnCount(constraints.maxWidth);
-        final double spacing = m.sp(16);
+        final int columns = tvColumnCount(constraints.maxWidth);
+        final double spacing = m.sp(14);
         final double horizontal = m.sp(28);
         final double cardWidth =
             (constraints.maxWidth - horizontal * 2 - spacing * (columns - 1)) /
                 columns;
-        final double extent = cardWidth * 9 / 16;
+        final double titleHeight = m.sp(46);
+        final double extent = cardWidth / 0.65 + titleHeight;
         return GridView.builder(
           padding: EdgeInsets.fromLTRB(
             horizontal,
@@ -308,122 +309,138 @@ class _TvHistoryCard extends StatelessWidget {
       autofocus: autofocus,
       focusNode: focusNode,
       onTap: onTap,
-      borderRadius: m.sp(14),
+      borderRadius: m.sp(12),
       alignment: Alignment.topCenter,
       child: Container(
-        color: TvColors.cardBackground,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final double width = constraints.maxWidth;
-            final double height = constraints.maxHeight;
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                NetworkImgLayer(
-                  src: history.bangumiItem.images['large'] ?? '',
-                  width: width,
-                  height: height,
-                  fit: BoxFit.cover,
-                ),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.black.withValues(alpha: 0.10),
-                        Colors.black.withValues(alpha: 0.0),
-                        Colors.black.withValues(alpha: 0.82),
-                      ],
-                      stops: const [0, 0.45, 1],
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: m.sp(12),
-                  right: m.sp(12),
-                  bottom: m.sp(10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
+        color: TvColors.surfaceContainerLow,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final double width = constraints.maxWidth;
+                  final double height = constraints.maxHeight;
+                  return Stack(
+                    fit: StackFit.expand,
                     children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: m.sp(16),
-                          fontWeight: FontWeight.w700,
+                      ColoredBox(
+                        color: TvColors.cardBackground,
+                        child: NetworkImgLayer(
+                          src: history.bangumiItem.images['large'] ?? '',
+                          width: width,
+                          height: height,
+                          fit: BoxFit.cover,
                         ),
                       ),
-                      SizedBox(height: m.sp(4)),
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.black.withValues(alpha: 0.12),
+                              Colors.black.withValues(alpha: 0.0),
+                              Colors.black.withValues(alpha: 0.86),
+                            ],
+                            stops: const [0, 0.5, 1],
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: m.sp(10),
+                        right: m.sp(10),
+                        bottom: m.sp(8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
                               episodeLabel,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.86),
+                                color: Colors.white,
                                 fontSize: m.sp(13),
-                              ),
-                            ),
-                          ),
-                          if (progressLabel.isNotEmpty) ...[
-                            SizedBox(width: m.sp(8)),
-                            Text(
-                              progressLabel,
-                              style: TextStyle(
-                                color: TvColors.primary,
-                                fontSize: m.sp(12),
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
+                            if (progressLabel.isNotEmpty) ...[
+                              SizedBox(height: m.sp(2)),
+                              Text(
+                                progressLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: TvColors.primary,
+                                  fontSize: m.sp(11),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
+                      Positioned(
+                        top: m.sp(8),
+                        right: m.sp(8),
+                        child: Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: m.sp(8),
+                            vertical: m.sp(3),
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(m.sp(8)),
+                          ),
+                          child: Text(
+                            sourceLabel,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.85),
+                              fontSize: m.sp(11),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (timeLabel.isNotEmpty)
+                        Positioned(
+                          top: m.sp(8),
+                          left: m.sp(8),
+                          child: Text(
+                            timeLabel,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.78),
+                              fontSize: m.sp(11),
+                            ),
+                          ),
+                        ),
                     ],
+                  );
+                },
+              ),
+            ),
+            SizedBox(
+              height: m.sp(46),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: m.sp(8),
+                  vertical: m.sp(5),
+                ),
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: TvColors.text,
+                    fontSize: m.sp(14),
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
                   ),
                 ),
-                Positioned(
-                  top: m.sp(8),
-                  right: m.sp(8),
-                  child: Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: m.sp(8),
-                      vertical: m.sp(3),
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(m.sp(8)),
-                    ),
-                    child: Text(
-                      sourceLabel,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.85),
-                        fontSize: m.sp(11),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-                if (timeLabel.isNotEmpty)
-                  Positioned(
-                    top: m.sp(8),
-                    left: m.sp(8),
-                    child: Text(
-                      timeLabel,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.72),
-                        fontSize: m.sp(11),
-                      ),
-                    ),
-                  ),
-              ],
-            );
-          },
+              ),
+            ),
+          ],
         ),
       ),
     );
