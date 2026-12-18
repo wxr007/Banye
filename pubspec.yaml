@@ -1,7 +1,7 @@
 name: banye
 description: "Banye - 番剧采集与在线观看客户端（Android TV 适配）"
 publish_to: "none"
-version: 2.6.14+20614
+version: 2.6.15+20615
 
 environment:
   sdk: ">=3.10.0 <4.0.0"
